@@ -3,6 +3,8 @@
 import { PaymentMethod, Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { invalidateCollectionCache } from "@/lib/collections";
+import { invalidateDashboardCache } from "@/lib/dashboard";
 import { parseMoney, toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
@@ -195,10 +197,12 @@ export async function createPaymentAction(
 
         // paidAmount en la cuota representa EXCLUSIVAMENTE el abono a la cuota ordinaria
         // NUNCA debe incluir mora ni exceder scheduledAmount
-        const newPaidCents = Math.min(paidCents + ordinaryAppliedCents, scheduledCents);
+        const rawNewPaidCents = Math.min(paidCents + ordinaryAppliedCents, scheduledCents);
+        const newPaidCents =
+          scheduledCents - rawNewPaidCents <= 5 ? scheduledCents : rawNewPaidCents;
 
         const isOrdinaryPaid = newPaidCents >= scheduledCents;
-        const isLateFeePaid = paidLateFeeCents + lateFeeAppliedCents >= totalLateFeeCents;
+        const isLateFeePaid = paidLateFeeCents + lateFeeAppliedCents >= totalLateFeeCents - 5;
         const isPaid = isOrdinaryPaid && isLateFeePaid;
 
         if (isPaid) {
@@ -332,6 +336,8 @@ export async function createPaymentAction(
     };
   }
 
+  invalidateCollectionCache();
+  invalidateDashboardCache();
   revalidatePath(`/creditos/${creditId}`);
   revalidatePath("/creditos");
   revalidatePath("/clientes");

@@ -19,7 +19,8 @@ const typeLabels = {
 export default async function ClientCollectionsPage({ params }: { params: { clientId: string } }) {
   const collectionDay = await getTodayCollectionForClient(params.clientId);
   const visibleItems = collectionDay.items.filter((item) => {
-    const balance = Math.max(Number(item.expectedAmount) - Number(item.collectedAmount), 0);
+    if (item.status === "paid" || item.installment.status === "paid") return false;
+    const balance = Math.round(Math.max(Number(item.expectedAmount) - Number(item.collectedAmount), 0));
     return balance > 0 || item.status === "missed";
   });
   const firstItem = collectionDay.items[0];

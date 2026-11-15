@@ -52,7 +52,8 @@ export default async function DailyCollectionsPage({
   const activeTab = searchParams.tab === "cobrados" ? "cobrados" : "pendientes";
   const limit = Math.min(Math.max(Number(searchParams.limit) || PAGE_SIZE, PAGE_SIZE), 500);
   const visibleItems = collectionDay.items.filter((item) => {
-    const balance = Math.max(Number(item.expectedAmount) - Number(item.collectedAmount), 0);
+    if (item.status === "paid" || item.installment.status === "paid") return false;
+    const balance = Math.round(Math.max(Number(item.expectedAmount) - Number(item.collectedAmount), 0));
     return balance > 0 || item.status === "missed";
   });
   const allClientGroups = collectionDay.items.reduce<
@@ -65,7 +66,10 @@ export default async function DailyCollectionsPage({
       collected: number;
     }>
   >((groups, item) => {
-    const balance = Math.max(Number(item.expectedAmount) - Number(item.collectedAmount), 0);
+    if (item.status === "paid" || item.installment.status === "paid") {
+      return groups;
+    }
+    const balance = Math.round(Math.max(Number(item.expectedAmount) - Number(item.collectedAmount), 0));
     if (balance <= 0 && item.status !== "missed") {
       return groups;
     }

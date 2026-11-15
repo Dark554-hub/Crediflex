@@ -65,10 +65,10 @@ export function buildAmortizationSchedule(input: AmortizationInput): Amortizatio
   const interestWhole = Math.round(principalWhole * input.interestRate);
   const totalWhole = principalWhole + interestWhole;
 
+  const baseScheduled = Math.floor(totalWhole / input.installmentCount);
+  const scheduledRemainder = totalWhole % input.installmentCount;
   const basePrincipal = Math.floor(principalWhole / input.installmentCount);
   const principalRemainder = principalWhole % input.installmentCount;
-  const baseInterest = Math.floor(interestWhole / input.installmentCount);
-  const interestRemainder = interestWhole % input.installmentCount;
 
   const installments = Array.from({ length: input.installmentCount }, (_, index) => {
     const installmentNumber = index + 1;
@@ -80,17 +80,18 @@ export function buildAmortizationSchedule(input: AmortizationInput): Amortizatio
           ? addDays(input.startDate, index * 15)
           : getWeeklyDueDate(input.startDate, input.weeklyCollectionDay ?? input.startDate.getUTCDay(), index);
 
+    const scheduledAmount =
+      baseScheduled + (index >= input.installmentCount - scheduledRemainder ? 1 : 0);
     const principalComponent =
       basePrincipal + (index >= input.installmentCount - principalRemainder ? 1 : 0);
-    const interestComponent =
-      baseInterest + (index >= input.installmentCount - interestRemainder ? 1 : 0);
+    const interestComponent = scheduledAmount - principalComponent;
 
     return {
       installmentNumber,
       dueDate,
       principalComponent,
       interestComponent,
-      scheduledAmount: principalComponent + interestComponent,
+      scheduledAmount,
     };
   });
 

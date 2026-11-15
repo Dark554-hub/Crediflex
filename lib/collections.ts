@@ -29,6 +29,10 @@ function itemBalance(installment: {
   return Math.max(ordinaryPending + Number(installment.lateFeeAmount), 0);
 }
 
+export function invalidateCollectionCache() {
+  globalForCollections.collectionBuild = undefined;
+}
+
 export async function getOrCreateTodayCollection() {
   void syncAutomaticLateFees();
 
@@ -105,6 +109,7 @@ export async function getOrCreateTodayCollection() {
       id: true,
       installmentId: true,
       expectedAmount: true,
+      collectedAmount: true,
       status: true,
     },
   });
@@ -114,7 +119,7 @@ export async function getOrCreateTodayCollection() {
 
   for (const installment of dueInstallments) {
     const existing = existingByInstallmentId.get(installment.id);
-    const expectedAmount = itemBalance(installment);
+    const remainingBalance = itemBalance(installment);
     const expectedStatus: CollectionItemStatus = installment.dueDate < today ? "overdue" : "pending";
 
     if (!existing) {
@@ -124,12 +129,13 @@ export async function getOrCreateTodayCollection() {
         creditId: installment.creditId,
         installmentId: installment.id,
         zoneId: installment.credit.zoneId,
-        expectedAmount: expectedAmount.toFixed(2),
+        expectedAmount: remainingBalance.toFixed(2),
         collectedAmount: "0.00",
         status: expectedStatus,
       });
     } else {
-      const amountChanged = Math.abs(Number(existing.expectedAmount) - expectedAmount) >= 0.01;
+      const totalExpectedForDay = remainingBalance + Number(existing.collectedAmount);
+      const amountChanged = Math.abs(Number(existing.expectedAmount) - totalExpectedForDay) >= 0.01;
       const statusChanged =
         existing.status !== expectedStatus &&
         existing.status !== "paid" &&
@@ -138,7 +144,7 @@ export async function getOrCreateTodayCollection() {
       if (amountChanged || statusChanged) {
         itemsToUpdate.push({
           id: existing.id,
-          expectedAmount: expectedAmount.toFixed(2),
+          expectedAmount: totalExpectedForDay.toFixed(2),
           status: statusChanged ? expectedStatus : existing.status,
         });
       }
