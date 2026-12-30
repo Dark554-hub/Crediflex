@@ -97,17 +97,18 @@ async function runAutomaticLateFeeSync(today: Date) {
   for (const installment of installments) {
     const lateFeeAmount = calculateLateFee(installment);
     const currentLateFee = Number(installment.lateFeeAmount);
+    const nextLateFee = Math.max(currentLateFee, lateFeeAmount);
 
     creditIds.add(installment.creditId);
     clientIds.add(installment.credit.clientId);
 
-    if (installment.status !== "overdue" || Math.abs(currentLateFee - lateFeeAmount) >= 0.01) {
+    if (installment.status !== "overdue" || Math.abs(currentLateFee - nextLateFee) >= 0.01) {
       operations.push(
         prisma.creditInstallment.update({
           where: { id: installment.id },
           data: {
             status: "overdue",
-            lateFeeAmount: lateFeeAmount.toFixed(2),
+            lateFeeAmount: nextLateFee.toFixed(2),
           },
         }),
       );
@@ -128,6 +129,19 @@ async function runAutomaticLateFeeSync(today: Date) {
     );
   }
 
+  // Restaurar a "active" los créditos que estaban en "delinquent" pero ya no tienen cuotas vencidas
+  operations.push(
+    prisma.credit.updateMany({
+      where: {
+        status: "delinquent",
+        id: { notIn: Array.from(creditIds) },
+      },
+      data: {
+        status: "active",
+      },
+    }),
+  );
+
   if (clientIds.size > 0) {
     operations.push(
       prisma.client.updateMany({
@@ -141,6 +155,19 @@ async function runAutomaticLateFeeSync(today: Date) {
       }),
     );
   }
+
+  // Restaurar a "active" los clientes que estaban en "delinquent" pero ya no tienen cuotas vencidas
+  operations.push(
+    prisma.client.updateMany({
+      where: {
+        status: "delinquent",
+        id: { notIn: Array.from(clientIds) },
+      },
+      data: {
+        status: "active",
+      },
+    }),
+  );
 
   if (operations.length > 0) {
     await prisma.$transaction(operations);

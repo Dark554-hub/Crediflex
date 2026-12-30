@@ -62,7 +62,10 @@ export function CreditForm({ clients, zones, renewalCredit }: CreditFormProps) {
   );
   const selectedClient = clients.find((client) => client.id === clientId);
   const defaultZoneId = renewalCredit?.zoneId ?? selectedClient?.zoneId ?? zones[0]?.id ?? "";
-  const [, todayMonth, todayDay] = todayInputValueInMexico().split("-").map(Number);
+  const [todayYear, todayMonth, todayDay] = todayInputValueInMexico().split("-").map(Number);
+  const [startMonth, setStartMonth] = useState(todayMonth);
+  const [startYear, setStartYear] = useState(todayYear);
+  const [startYearTouched, setStartYearTouched] = useState(false);
 
   useEffect(() => {
     if (productType === "express") {
@@ -240,7 +243,7 @@ export function CreditForm({ clients, zones, renewalCredit }: CreditFormProps) {
           />
         </label>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <label className="space-y-2">
             <span className="text-sm font-semibold text-ink">Dia de inicio</span>
             <input
@@ -248,15 +251,22 @@ export function CreditForm({ clients, zones, renewalCredit }: CreditFormProps) {
               defaultValue={todayDay}
               required
               inputMode="numeric"
-              className="min-h-12 w-full rounded-md border border-line bg-white px-4 text-base outline-none transition focus:border-moss focus:ring-4 focus:ring-moss/10"
+              className="min-h-12 w-full rounded-md border border-line bg-white px-3 text-base outline-none transition focus:border-moss focus:ring-4 focus:ring-moss/10"
             />
           </label>
           <label className="space-y-2">
             <span className="text-sm font-semibold text-ink">Mes de inicio</span>
             <select
               name="startMonth"
-              defaultValue={todayMonth}
-              className="min-h-12 w-full rounded-md border border-line bg-white px-4 text-base outline-none transition focus:border-moss focus:ring-4 focus:ring-moss/10"
+              value={startMonth}
+              onChange={(event) => {
+                const nextMonth = Number(event.target.value);
+                setStartMonth(nextMonth);
+                if (!startYearTouched) {
+                  setStartYear(nextMonth < todayMonth - 6 ? todayYear + 1 : todayYear);
+                }
+              }}
+              className="min-h-12 w-full rounded-md border border-line bg-white px-3 text-base outline-none transition focus:border-moss focus:ring-4 focus:ring-moss/10"
             >
               {[
                 "Enero",
@@ -274,6 +284,24 @@ export function CreditForm({ clients, zones, renewalCredit }: CreditFormProps) {
               ].map((month, index) => (
                 <option key={month} value={index + 1}>
                   {month}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="col-span-2 space-y-2 sm:col-span-1">
+            <span className="text-sm font-semibold text-ink">Año de inicio</span>
+            <select
+              name="startYear"
+              value={startYear}
+              onChange={(event) => {
+                setStartYear(Number(event.target.value));
+                setStartYearTouched(true);
+              }}
+              className="min-h-12 w-full rounded-md border border-line bg-white px-3 text-base outline-none transition focus:border-moss focus:ring-4 focus:ring-moss/10"
+            >
+              {[todayYear - 1, todayYear, todayYear + 1].map((year) => (
+                <option key={year} value={year}>
+                  {year}
                 </option>
               ))}
             </select>

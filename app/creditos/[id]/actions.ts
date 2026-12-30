@@ -3,6 +3,9 @@
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { invalidateCollectionCache } from "@/lib/collections";
+import { invalidateDashboardCache } from "@/lib/dashboard";
+import { todayInMexicoAsUtcDate } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
 
 function cleanText(value: FormDataEntryValue | null) {
@@ -10,19 +13,25 @@ function cleanText(value: FormDataEntryValue | null) {
 }
 
 async function refreshClientStatus(clientId: string) {
-  const openCredits = await prisma.credit.count({
-    where: {
-      clientId,
-      status: {
-        in: ["active", "delinquent"],
+  const [delinquentCredits, activeCredits] = await Promise.all([
+    prisma.credit.count({
+      where: {
+        clientId,
+        status: "delinquent",
       },
-    },
-  });
+    }),
+    prisma.credit.count({
+      where: {
+        clientId,
+        status: "active",
+      },
+    }),
+  ]);
 
   await prisma.client.update({
     where: { id: clientId },
     data: {
-      status: openCredits > 0 ? "active" : "settled",
+      status: delinquentCredits > 0 ? "delinquent" : activeCredits > 0 ? "active" : "settled",
     },
   });
 }
@@ -69,8 +78,12 @@ export async function cancelCreditAction(formData: FormData) {
   ]);
 
   await refreshClientStatus(credit.clientId);
+  invalidateCollectionCache();
+  invalidateDashboardCache();
   revalidatePath("/creditos");
   revalidatePath("/clientes");
+  revalidatePath("/cobros");
+  revalidatePath("/");
   redirect("/creditos");
 }
 
@@ -111,6 +124,7 @@ export async function cancelLastPaymentAction(formData: FormData) {
     throw new Error("No hay pagos activos para cancelar.");
   }
 
+  const today = todayInMexicoAsUtcDate();
   const operations: Prisma.PrismaPromise<unknown>[] = [
     prisma.payment.update({
       where: { id: payment.id },
@@ -133,8 +147,15 @@ export async function cancelLastPaymentAction(formData: FormData) {
       scheduled,
     );
     const newPaidAmount = Math.max(recomputedPaidAmount, 0);
+    const isPastDue = allocation.installment.dueDate < today;
     const newStatus =
-      newPaidAmount <= 0.01 ? "pending" : newPaidAmount + 0.01 >= scheduled ? "paid" : "partial";
+      newPaidAmount + 0.05 >= scheduled
+        ? "paid"
+        : isPastDue
+          ? "overdue"
+          : newPaidAmount <= 0.01
+            ? "pending"
+            : "partial";
 
     operations.push(
       prisma.creditInstallment.update({
@@ -188,8 +209,15 @@ export async function cancelLastPaymentAction(formData: FormData) {
         ),
         scheduled,
       );
+      const isPastDue = inst.dueDate < today;
       const newStatus =
-        recomputedPaid <= 0.01 ? "pending" : recomputedPaid + 0.01 >= scheduled ? "paid" : "partial";
+        recomputedPaid + 0.05 >= scheduled
+          ? "paid"
+          : isPastDue
+            ? "overdue"
+            : recomputedPaid <= 0.01
+              ? "pending"
+              : "partial";
 
       operations.push(
         prisma.creditInstallment.update({
@@ -214,10 +242,14 @@ export async function cancelLastPaymentAction(formData: FormData) {
   await prisma.$transaction(operations);
   await refreshClientStatus(payment.credit.clientId);
 
+  invalidateCollectionCache();
+  invalidateDashboardCache();
   revalidatePath(`/creditos/${creditId}`);
   revalidatePath("/creditos");
   revalidatePath("/cobros");
+  revalidatePath("/atrasadas");
   revalidatePath("/reportes");
+  revalidatePath("/");
 }
 
 export async function settleCreditAction(formData: FormData) {
@@ -239,7 +271,7 @@ export async function settleCreditAction(formData: FormData) {
     throw new Error("El monto de liquidacion no es valido.");
   }
 
-  const paymentDate = rawDate ? new Date(`${rawDate}T00:00:00.000Z`) : new Date();
+  const paymentDate = rawDate ? new Date(`${rawDate}T00:00:00.000Z`) : todayInMexicoAsUtcDate();
 
   const credit = await prisma.credit.findUnique({
     where: { id: creditId },
@@ -365,6 +397,8 @@ export async function settleCreditAction(formData: FormData) {
   const [createdPayment] = await prisma.$transaction(operations);
   await refreshClientStatus(credit.clientId);
 
+  invalidateCollectionCache();
+  invalidateDashboardCache();
   revalidatePath(`/creditos/${creditId}`);
   revalidatePath("/creditos");
   revalidatePath("/clientes");
@@ -450,6 +484,8 @@ export async function updateCreditDetailsAction(formData: FormData) {
 
   const operations: Prisma.PrismaPromise<unknown>[] = [];
   let expectedEndDate = credit.expectedEndDate;
+  const today = todayInMexicoAsUtcDate();
+  let hasPastDueAfterRecalc = false;
 
   if (recalculateSchedule && credit.installments.length > 0) {
     const newDueDates: Date[] = [];
@@ -466,11 +502,22 @@ export async function updateCreditDetailsAction(formData: FormData) {
 
       newDueDates.push(dueDate);
 
+      let nextInstStatus = installment.status;
+      if (installment.status !== "paid") {
+        if (dueDate < today) {
+          nextInstStatus = "overdue";
+          hasPastDueAfterRecalc = true;
+        } else {
+          nextInstStatus = Number(installment.paidAmount) > 0.01 ? "partial" : "pending";
+        }
+      }
+
       operations.push(
         prisma.creditInstallment.update({
           where: { id: installment.id },
           data: {
             dueDate,
+            status: nextInstStatus,
           },
         }),
       );
@@ -478,6 +525,13 @@ export async function updateCreditDetailsAction(formData: FormData) {
 
     expectedEndDate = newDueDates[newDueDates.length - 1] ?? startDate;
   }
+
+  const nextCreditStatus =
+    recalculateSchedule && ["active", "delinquent"].includes(credit.status)
+      ? hasPastDueAfterRecalc
+        ? "delinquent"
+        : "active"
+      : credit.status;
 
   operations.push(
     prisma.credit.update({
@@ -487,13 +541,17 @@ export async function updateCreditDetailsAction(formData: FormData) {
         expectedEndDate,
         type: nextType,
         weeklyCollectionDay: resolvedWeeklyCollectionDay,
+        status: nextCreditStatus,
         ...(zoneId ? { zoneId } : {}),
       },
     }),
   );
 
   await prisma.$transaction(operations);
+  await refreshClientStatus(credit.clientId);
 
+  invalidateCollectionCache();
+  invalidateDashboardCache();
   revalidatePath(`/creditos/${creditId}`);
   revalidatePath("/creditos");
   revalidatePath("/cobros");

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { invalidateCollectionCache } from "@/lib/collections";
 import { invalidateDashboardCache } from "@/lib/dashboard";
+import { todayInMexicoAsUtcDate } from "@/lib/dates";
 import { parseMoney, toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
@@ -94,6 +95,7 @@ export async function createPaymentAction(
     let remainingCents = Math.round(amount * 100);
     let pendingAdditionalLateFeeCents = Math.round(additionalLateFee * 100);
     let paidInstallmentsInThisPayment = 0;
+    const paidInstallmentIds = new Set<string>();
     const now = new Date();
     const allocations: Array<{
       installmentId: string;
@@ -105,6 +107,7 @@ export async function createPaymentAction(
 
     if (isSettlement) {
       for (const installment of credit.installments) {
+        paidInstallmentIds.add(installment.id);
         const scheduledCents = Math.round(Number(installment.scheduledAmount) * 100);
         const paidCents = Math.round(Number(installment.paidAmount) * 100);
         const ordinaryPendingCents = Math.max(scheduledCents - paidCents, 0);
@@ -207,6 +210,7 @@ export async function createPaymentAction(
 
         if (isPaid) {
           paidInstallmentsInThisPayment += 1;
+          paidInstallmentIds.add(installment.id);
         }
 
         if (ordinaryAppliedCents > 0 || lateFeeAppliedCents > 0) {
@@ -284,6 +288,22 @@ export async function createPaymentAction(
         })
       : 0;
 
+    const today = todayInMexicoAsUtcDate();
+    const stillHasPastDueInstallments = credit.installments.some(
+      (inst) => !paidInstallmentIds.has(inst.id) && inst.dueDate < today,
+    );
+    const shouldRecoverFromDelinquent =
+      !willSettleCredit && credit.status === "delinquent" && !stillHasPastDueInstallments;
+    const otherDelinquentCredits = shouldRecoverFromDelinquent
+      ? await prisma.credit.count({
+          where: {
+            clientId: credit.clientId,
+            id: { not: credit.id },
+            status: "delinquent",
+          },
+        })
+      : 0;
+
     const paymentCreate = prisma.payment.create({
       data: {
         clientId: credit.clientId,
@@ -320,6 +340,26 @@ export async function createPaymentAction(
           },
         }),
       );
+    } else if (shouldRecoverFromDelinquent) {
+      operations.push(
+        prisma.credit.update({
+          where: { id: credit.id },
+          data: {
+            status: "active",
+          },
+        }),
+      );
+
+      if (otherDelinquentCredits === 0 && credit.client.status === "delinquent") {
+        operations.push(
+          prisma.client.update({
+            where: { id: credit.clientId },
+            data: {
+              status: "active",
+            },
+          }),
+        );
+      }
     }
 
     const [payment] = await prisma.$transaction(operations);

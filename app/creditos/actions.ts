@@ -3,8 +3,10 @@
 import { CreditProductType, CreditType } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { invalidateCollectionCache } from "@/lib/collections";
 import { buildAmortizationSchedule } from "@/lib/credit-calculations";
-import { currentMexicoYear } from "@/lib/dates";
+import { invalidateDashboardCache } from "@/lib/dashboard";
+import { todayInputValueInMexico } from "@/lib/dates";
 import { parseMoney, toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
@@ -58,14 +60,29 @@ function parseDate(value: FormDataEntryValue | null) {
 function parseStartDate(formData: FormData) {
   const day = Number(cleanText(formData.get("startDay")));
   const month = Number(cleanText(formData.get("startMonth")));
-  const currentYear = currentMexicoYear();
+  const rawYear = cleanText(formData.get("startYear"));
+  const [currentYear, currentMonth] = todayInputValueInMexico().split("-").map(Number);
 
   if (Number.isInteger(day) && Number.isInteger(month) && day >= 1 && day <= 31 && month >= 1 && month <= 12) {
-    const date = new Date(Date.UTC(currentYear, month - 1, day));
+    let year: number;
 
-    if (date.getUTCFullYear() === currentYear && date.getUTCMonth() === month - 1 && date.getUTCDate() === day) {
+    if (rawYear !== "") {
+      const parsedYear = Number(rawYear);
+      if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+        throw new Error("El año de inicio no es valido.");
+      }
+      year = parsedYear;
+    } else {
+      year = month < currentMonth - 6 ? currentYear + 1 : currentYear;
+    }
+
+    const date = new Date(Date.UTC(year, month - 1, day));
+
+    if (date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day) {
       return date;
     }
+
+    throw new Error("La fecha de inicio no es valida.");
   }
 
   return parseDate(formData.get("startDate"));
@@ -278,9 +295,13 @@ export async function createCreditAction(
     };
   }
 
+  invalidateCollectionCache();
+  invalidateDashboardCache();
   revalidatePath("/creditos");
   revalidatePath("/clientes");
+  revalidatePath("/cobros");
   revalidatePath("/reportes");
+  revalidatePath("/");
   redirect(`/creditos/${creditId}`);
 }
 

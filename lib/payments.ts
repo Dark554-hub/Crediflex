@@ -7,11 +7,6 @@ export async function getPaymentFormData(creditId: string) {
       client: true,
       zone: true,
       installments: {
-        where: {
-          status: {
-            in: ["pending", "partial", "overdue"],
-          },
-        },
         orderBy: {
           installmentNumber: "asc",
         },

@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import { createPaymentAction } from "@/app/creditos/[id]/pagos/actions";
 import { Button } from "@/components/ui/button";
-import { todayInputValueInMexico } from "@/lib/dates";
+import { todayInMexicoAsUtcDate, todayInputValueInMexico } from "@/lib/dates";
 import { formatCurrency } from "@/lib/money";
 import { calculateSettlement } from "@/lib/settlement";
 
@@ -46,15 +46,15 @@ export function PaymentForm({ credit }: PaymentFormProps) {
   const [lateFee, setLateFee] = useState("0");
   const [settleWithOtherAmount, setSettleWithOtherAmount] = useState(false);
   const [printReceipt, setPrintReceipt] = useState(credit.printReceiptDefault);
-  const todayTime = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return today.getTime();
-  }, []);
+  const todayTime = useMemo(() => todayInMexicoAsUtcDate().getTime(), []);
+  const openInstallments = useMemo(
+    () => credit.installments.filter((installment) => installment.status !== "paid"),
+    [credit.installments],
+  );
   const pendingBalance = useMemo(
     () =>
       Math.round(
-        credit.installments.reduce((total, installment) => {
+        openInstallments.reduce((total, installment) => {
           const ordinaryPending = Math.max(
             Number(installment.scheduledAmount) -
               Math.min(Number(installment.paidAmount), Number(installment.scheduledAmount)),
@@ -64,12 +64,12 @@ export function PaymentForm({ credit }: PaymentFormProps) {
           return total + Math.max(balance, 0);
         }, 0),
       ),
-    [credit.installments],
+    [openInstallments],
   );
   const overdueBalance = useMemo(
     () =>
       Math.round(
-        credit.installments.reduce((total, installment) => {
+        openInstallments.reduce((total, installment) => {
           const due = new Date(installment.dueDate);
           const ordinaryPending = Math.max(
             Number(installment.scheduledAmount) -
@@ -80,10 +80,10 @@ export function PaymentForm({ credit }: PaymentFormProps) {
           return due.getTime() < todayTime ? total + Math.max(balance, 0) : total;
         }, 0),
       ),
-    [credit.installments, todayTime],
+    [openInstallments, todayTime],
   );
   const currentBalance = useMemo(() => {
-    const next = credit.installments[0];
+    const next = openInstallments[0];
     if (!next) return 0;
     const ordinaryPending = Math.max(
       Number(next.scheduledAmount) -
@@ -93,11 +93,11 @@ export function PaymentForm({ credit }: PaymentFormProps) {
     return Math.round(
       Math.max(ordinaryPending + Number(next.lateFeeAmount), 0),
     );
-  }, [credit.installments]);
+  }, [openInstallments]);
   const debtTotal = useMemo(
     () =>
       Math.round(
-        credit.installments.reduce((total, installment) => {
+        openInstallments.reduce((total, installment) => {
           const ordinaryPending = Math.max(
             Number(installment.scheduledAmount) -
               Math.min(Number(installment.paidAmount), Number(installment.scheduledAmount)),
@@ -106,7 +106,7 @@ export function PaymentForm({ credit }: PaymentFormProps) {
           return total + ordinaryPending;
         }, 0),
       ),
-    [credit.installments],
+    [openInstallments],
   );
   const settlementCalc = useMemo(() => calculateSettlement(credit), [credit]);
   const settlementAmount = Math.round(settlementCalc.settlementBeforeDiscount);
